@@ -13,6 +13,13 @@ Two display rules, not model changes: a list shows one edition of a book (same_b
 and v2 never recommends Wild Animus (never_recommended says why); the evaluation is as the
 reports have it.
 
+For a shelf of several books, which the page scores in the browser: shelf.json, the blend's
+three models as one table of each book's 50 strongest links (shelf.py), scored on the held-out
+ratings beside the full blend, as a row of results.json; and the parity cases the page's
+scorer must equal, in the site's scripts/book-recommender/fixtures.json, which is not shipped.
+And the data of the page's five small figures (figures.py), the map among them, read from
+data/book_map.csv (bookmap.py lays it out once). This takes about ten minutes.
+
     python -m bookrec.export        # BOOKREC_SITE names the site's folder, if not ../../sites/saricmilos.com
 """
 
@@ -28,16 +35,18 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from bookrec import findings, openlibrary, text, topn
+from bookrec import bookmap, figures, findings, openlibrary, shelf, stage3, text, topn
 from bookrec.books import SPELLED_OUT, author_key, book_rows, clean_split, clean_title, title_key
 from bookrec.data import load_split
 from bookrec.interactions import load_interactions
+from bookrec.metrics import relevant_items
 from bookrec.models import v1_api_similarity
 from bookrec.paths import REPO, REPORTS
 
 SITE = Path(os.environ.get("BOOKREC_SITE", REPO.parents[1] / "sites" / "saricmilos.com"))
 OUT = SITE / "src" / "content" / "book-recommender"
 COVERS_OUT = SITE / "public" / "book-recommender" / "covers"
+FIXTURES = SITE / "scripts" / "book-recommender" / "fixtures.json"  # the shelf's parity cases, not shipped
 COVER_WIDTH = 180  # the page shows a cover at most about 90 pixels wide: sharp at twice that
 COVER_QUALITY = 72
 N = 10
@@ -226,10 +235,9 @@ def blend_settings() -> dict:
     return {"ease": tuned["EASE"], "rp3beta": tuned["RP3beta"], "blend": tuned["Blend: EASE + RP3beta + text"]}
 
 
-def v2_similar(keys: list[str], n: int = N) -> list[list[int]]:
-    """For each book, the n books the blend recommends to a reader of that book alone, one per
-    same_book_keys key, never one of never_recommended."""
-    data = load_interactions()
+def blend_tables(data) -> tuple[dict[str, np.ndarray], dict]:
+    """The blend's three book-to-book tables at the report's settings, trained on all
+    interactions (row: the book a reader has), and the blend's settings."""
     s = blend_settings()
     counts = topn.co_occurrence(data).astype(float)
     g = counts.copy()
@@ -242,12 +250,19 @@ def v2_similar(keys: list[str], n: int = N) -> list[list[int]]:
     np.fill_diagonal(rp3, 0)
     rp3 = topn._keep_top_k(rp3, r["k"])
     words = topn._keep_top_k(text.text_similarity(), s["blend"]["text_k"])
+    return {"ease": ease, "rp3beta": rp3, "text": words}, s["blend"]
+
+
+def v2_similar(keys: list[str], n: int = N, tables: tuple[dict, dict] | None = None) -> list[list[int]]:
+    """For each book, the n books the blend recommends to a reader of that book alone, one per
+    same_book_keys key, never one of never_recommended. `tables` can pass blend_tables(data)."""
+    data = load_interactions()
+    t, w = tables or blend_tables(data)
     own = [np.array([i]) for i in range(data.n_items)]  # a reader of book i has book i
-    w = s["blend"]
     scores = (
-        w["ease"] * topn.standardise(ease, own)
-        + w["rp3beta"] * topn.standardise(rp3, own)
-        + w["text"] * topn.standardise(words, own)
+        w["ease"] * topn.standardise(t["ease"], own)
+        + w["rp3beta"] * topn.standardise(t["rp3beta"], own)
+        + w["text"] * topn.standardise(t["text"], own)
     )
     np.fill_diagonal(scores, -np.inf)
     scores[:, sorted(never_recommended(data))] = -np.inf
@@ -306,7 +321,7 @@ def write_covers(cover_ids: set[int], out: Path = COVERS_OUT, cache: Path = open
     return have
 
 
-def export(out: Path = OUT, covers_out: Path = COVERS_OUT) -> dict:
+def export(out: Path = OUT, covers_out: Path = COVERS_OUT, fixtures: Path = FIXTURES) -> dict:
     data = load_interactions()
     records = openlibrary.read_details()
     readers = data.popularity()
@@ -329,21 +344,136 @@ def export(out: Path = OUT, covers_out: Path = COVERS_OUT) -> dict:
             descriptions[str(r["book_id"])] = d
 
     keys = same_book_keys(records)
-    similar = {"v2": v2_similar(keys), "v1": v1_similar(keys)}
+    tables = blend_tables(data)
+    similar = {"v2": v2_similar(keys, tables=tables), "v1": v1_similar(keys)}
+    titles = [b[0] for b in books]
+    never = sorted(never_recommended(data))
+    table = shelf.cut(shelf.one_table(*tables), never, same_book_groups(keys))
+    scored = score_shelf_table(data, table)
+    found = named_findings(findings.findings(data), books)
+    counts = topn.co_occurrence(data)
+
     out.mkdir(parents=True, exist_ok=True)
+    write = lambda path, content: path.write_text(  # noqa: E731
+        json.dumps(content, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
+    write(out / "shelf.json", shelf.to_json(table))
+    shelf_bytes = (out / "shelf.json").stat().st_size
+    res = results()
+    res["rows"].append({"label": SHELF_ROW, **scored["row"]})
+    res["shelf"] = {"k": shelf.K, "levels": shelf.TOP, "bytes": shelf_bytes, "paired": scored["paired"]}
     files = {
         "books.json": {"fields": ["title", "author", "year", "cover", "readers"], "books": books},
         # The site's demo shows the blend's lists only; v1's are still counted in results.json's "lists"
         "similar.json": {"v2": similar["v2"]},
         "descriptions.json": descriptions,
-        "results.json": {**results(), "lists": list_stats(similar, [b[0] for b in books])},
-        "findings.json": named_findings(findings.findings(data), books),
+        "results.json": {**res, "lists": list_stats(similar, titles)},
+        "findings.json": found,
+        "fig-readers.json": figures.readers(data, found),
+        "fig-pairs.json": figures.pairs(counts, titles),
+        "fig-popular.json": figures.popular(counts, similar["v2"], titles, readers, set(never)),
+        "fig-test.json": figures.test(data, scored["relevant"], scored["blend_scores"], titles, scored["blend_hit_rate"]),
+        "map.json": figures.book_map(bookmap.read_map(), similar["v2"]),
     }
     for name, content in files.items():
-        (out / name).write_text(json.dumps(content, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-    sizes = {name: (out / name).stat().st_size for name in files}
+        write(out / name, content)
+    fixtures.parent.mkdir(parents=True, exist_ok=True)
+    write(fixtures, shelf_fixtures(table, data, titles))
+    sizes = {name: (out / name).stat().st_size for name in ["shelf.json", *files]}
+    sizes[fixtures.name] = fixtures.stat().st_size
     sizes[f"{len(on_site):,} covers"] = sum(f.stat().st_size for f in covers_out.glob("*.webp"))
     return sizes
+
+
+SHELF_ROW = f"Shelf table: each book's {shelf.K} strongest links"
+
+
+def same_book_groups(keys: list[str]) -> list[list[int]]:
+    """Books that share a same_book_keys key, as the shelf's `same` groups (none today)."""
+    by_key: dict[str, list[int]] = {}
+    for i, key in enumerate(keys):
+        by_key.setdefault(key, []).append(i)
+    return [ids for ids in by_key.values() if len(ids) > 1]
+
+
+def score_shelf_table(data, table: shelf.ShelfTable) -> dict:
+    """The shelf's table on the held-out ratings beside the full blend, as the stage 3 report
+    scores it (recomputed here, and checked against the report's numbers): its row for
+    results.json, the paired differences from the blend with their bootstrap intervals, and
+    the blend's scores and readers for the test figure."""
+    from bookrec.metrics import ranking_metrics, ranking_per_user
+
+    report = json.loads((REPORTS / "phase3-models.json").read_text(encoding="utf-8"))
+    tuned = {x["model"]: x for x in report["tuned"]}
+    relevant = relevant_items(data.split.test, stage3.RELEVANT_FROM)
+    popularity = data.split.popularity()
+    train_items = data.train_items()
+    params = tuned[stage3.BLEND]["params"]
+    parts = stage3.Scorer(data).blend_parts({m: x["params"] for m, x in tuned.items()}, (params["text_k"],))
+    blend_scores = stage3.blend(parts, params)
+    full = ranking_metrics(blend_scores, train_items, relevant, popularity, stage3.K)
+    for metric in ("hit_rate", "ndcg", "coverage"):
+        if abs(full[metric] - tuned[stage3.BLEND][metric]) > 1e-12:
+            raise RuntimeError(f"The blend's {metric} is not the stage 3 report's: run python -m bookrec.evaluate first")
+    full_each = ranking_per_user(blend_scores, train_items, relevant, stage3.K)
+    m, each = shelf.evaluate(table, data, relevant, popularity, stage3.K)
+    row = {k: m[k] for k in ("ndcg", "hit_rate", "coverage", "mean_popularity")}
+    return {
+        "row": {**row, "hit_rate_ci": wilson(m["hit_rate"], len(relevant))},
+        "paired": {"hit_rate": shelf.paired(each["hit"], full_each["hit"]), "ndcg": shelf.paired(each["ndcg"], full_each["ndcg"])},
+        "relevant": relevant,
+        "blend_scores": blend_scores,
+        "blend_hit_rate": full["hit_rate"],
+    }
+
+
+# The parity cases' fixed shelves, by title: two read by hand when the table was designed, and
+# the edge cases (the book never recommended on a shelf, a book given twice, one book)
+CROSS_CHECKS = {
+    "Five books: fantasy, Anne Rice, Ender and Left Behind": [
+        "American Gods", "Merrick", "Shadow of the Hegemon", "Servant of the Bones",
+        "Left Behind: A Novel of the Earth's Last Days (Left Behind No. 1)",
+    ],
+    "Five books: Nora Roberts, Hornby, Harry Potter, Ludlum": [
+        "Dance upon the Air", "Sacred Sins", "About a Boy", "Harry Potter and the Chamber of Secrets (Book 2)",
+        "The Bourne Identity",
+    ],
+}
+FIXTURES_SEED = 0
+FIXTURES_DRAWN = 30
+
+
+def shelf_fixtures(table: shelf.ShelfTable, data, titles: list[str]) -> dict:
+    """The parity cases the page's scorer must equal: each shelf as given, and its list with
+    every score and every source's share."""
+    rng = np.random.default_rng(FIXTURES_SEED)
+    train_items = data.train_items()
+    by_size = lambda n: [u for u, items in enumerate(train_items) if len(items) >= n]  # noqa: E731
+    cases = []
+    for _ in range(FIXTURES_DRAWN):
+        size = int(rng.integers(2, 9))
+        u = int(rng.choice(by_size(size)))
+        cases.append(("Drawn", sorted(rng.choice(train_items[u], size, replace=False).tolist())))
+    by_title = {name: [figures.book_id(titles, t) for t in shelf_titles] for name, shelf_titles in CROSS_CHECKS.items()}
+    cases += list(by_title.items())
+    first, second = by_title.values()
+    u = int(rng.choice(by_size(shelf.MAX_SHELF)))
+    cases += [
+        ("Never recommended, on the shelf", table.never[:1] + first[:2]),
+        ("A book given twice", [second[0], second[1], second[0]]),
+        (f"{shelf.MAX_SHELF} books", sorted(rng.choice(train_items[u], shelf.MAX_SHELF, replace=False).tolist())),
+        ("One book (the page reads similar.json instead)", [figures.book_id(titles, figures.DEMO_BOOKS[0])]),
+    ]
+    out = []
+    for name, books in cases:
+        listed = shelf.recommend(table, books)
+        out.append({
+            "name": name,
+            "shelf": [int(b) for b in books],
+            "list": [{"book": x["book"], "score": x["score"], "sources": [[j, s] for j, s in x["sources"]],
+                      "from": shelf.came_from(x["sources"])} for x in listed],
+        })
+    return {"top": shelf.TOP, "second_source": shelf.SECOND_SOURCE, "cases": out}
 
 
 def wilson(p: float, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -387,9 +517,15 @@ def results() -> dict:
         "hit_rate_ci": wilson(x["hit_rate"], users),
     }
     rows2, rows3 = stage2["ranking"]["rows"], stage3["tuned"]
+    recall = lambda name: pick(rows3, name)["less_popular_recall"]  # noqa: E731
     return {
         "users": users,
         "training": stage3["counts"]["training_interactions"],
+        # The less-read half of the books: the share of their held-out ratings of 4 or more found
+        "less_popular": {
+            **stage3["less_popular"],
+            "recall": {"text": recall("Text (TF-IDF)"), "ease": recall("EASE"), "blend": recall("Blend: EASE + RP3beta + text")},
+        },
         "bug": {"as_shipped": user_cf("as shipped"), "corrected": user_cf("corrected")},
         "rows": [
             {"label": "Most popular books", **keep(pick(rows3, "Most popular"))},

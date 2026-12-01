@@ -10,9 +10,10 @@ cd v2
 python -m venv .venv
 .venv/Scripts/activate          # Windows; on macOS or Linux: source .venv/bin/activate
 pip install -e ".[test]"
-pytest                          # 135 tests, under 3 minutes, v1's re-run included
+pytest                          # 157 tests, under 10 minutes, v1's re-run included
 python -m bookrec.evaluate      # about 25 minutes: writes the reports in reports/ and data/books.csv
-python -m bookrec.export        # about 2 minutes: writes the demo's data into the site
+python -m bookrec.export        # 10 to 20 minutes: writes the demo's data into the site
+python -m bookrec.bookmap       # once: lays out the map of the books in data/book_map.csv
 ```
 
 Book details were fetched once from [Open Library](https://openlibrary.org) with
@@ -31,7 +32,7 @@ Every stage is measured on the same split as v1, so the numbers stay comparable.
 | 1. Evaluation | Re-run v1, add baselines, score v1 again under the same rules | Done: [report](reports/phase1-evaluation.md) |
 | 2. Data quality | Identify books properly: merge editions, split different books that share a title, join what Open Library files as one work; fetch book details once | Done: [report](reports/phase2-books.md), [books](data/books.csv), [details](data/book_details.jsonl) |
 | 3. Models | Train on every interaction with the books, rated or not; tune collaborative models and a text model on a validation set; blend them | Done: [report](reports/phase3-models.md) |
-| 4. Demo | Recommendations on saricmilos.com, with no server: each book's ten worked out ahead of time | Done: [the demo](https://www.saricmilos.com/projects/book-recommender) |
+| 4. Demo | Recommendations on saricmilos.com, with no server: each book's ten worked out ahead of time, and a shelf of books scored in the browser | Done: [the demo](https://www.saricmilos.com/projects/book-recommender) |
 
 ## What stage 1 found
 
@@ -157,6 +158,42 @@ writes them into the site as `findings.json`, so no number on the page is typed 
 examples of stage 2 ("Bel Canto", "Lightning", "Angels &amp; Demons") are checked against
 `data/books.csv` on every export.
 
+### A shelf of books, scored in the browser
+
+A visitor can also put several books on a shelf and get one list of ten, worked out in the
+browser, each recommendation saying which of their books brought it. The blend already scores a
+reader as a sum over their books: each of its three models is a book-to-book table, and a
+reader's score for a book adds up that book's links from the books they have. The blend then
+puts each reader's three sums on one scale before weighing them. The shelf keeps the sum and
+moves the scaling into the table, `bookrec/shelf.py`:
+
+$$C[j,i] = \sum_m w_m \, T_m[j,i] \, / \, \sigma_m(j)$$
+
+with $\sigma_m(j)$ the spread of book $j$'s row in model $m$ (as the blend scales a reader of
+book $j$ alone) and the weights 0.2, 0.7 and 0.1. Each book keeps its 50 strongest links, each
+stored in one byte against the row's strongest: `shelf.json`, 484 kB, 304 kB compressed, loaded
+when a second book goes on the shelf. A shelf's score for a book is the plain sum of its links
+from the shelf's books, so each shelf book's part of it is exact: the line under a
+recommendation names the book with the largest part, and a second when its part is a quarter
+or more ("From *Voyager*"; "From *Merrick* and *Servant of the Bones*").
+
+Scored as every model in stage 3 is, with each reader's training books as the shelf:
+
+| Model | Hit rate | 95% interval | NDCG@10 | Coverage |
+|---|---|---|---|---|
+| The blend | 48.2% | 46.1–50.2% | 0.172 | 63.2% |
+| The shelf's table: 50 links a book, one byte each | 47.9% | 45.8–49.9% | 0.167 | 70.4% |
+
+Paired on the same 2,271 readers, the table's hit rate is 0.3 points from the blend's (95%
+bootstrap interval −1.6 to +1.0). The export scores the table this way on every run and
+writes its row into the page's results, and the page's scorer is checked against 36 shelves
+the export writes with their lists, scores and sources (`scripts/book-recommender/fixtures.json`
+in the site).
+
+The page's five small figures read their own files, written by `bookrec/figures.py`; the map
+of the books lays them out by who reads them together (`bookrec/bookmap.py`, once, into
+`data/book_map.csv`).
+
 ## Code
 
 - `bookrec/data.py`: the shared split, produced by v1's own functions (v1 is imported, never changed).
@@ -167,6 +204,9 @@ examples of stage 2 ("Bel Canto", "Lightning", "Angels &amp; Demons") are checke
 - `bookrec/text.py`: the text model.
 - `bookrec/stage3.py`: the extra-data comparison, the tuning, the blend, and the stage 3 report.
 - `bookrec/export.py`: the demo's data, written into saricmilos.com.
+- `bookrec/shelf.py`: a shelf's table, its scorer and where each recommendation came from.
+- `bookrec/figures.py`: the data of the page's five small figures.
+- `bookrec/bookmap.py`: the map of the books, laid out once.
 - `bookrec/findings.py`: the numbers behind the page's "What the data showed".
 - `bookrec/metrics.py`: rating errors and top-10 metrics.
 - `bookrec/models.py`: baselines, v1 as shipped, v1 corrected, and the similarity tables.

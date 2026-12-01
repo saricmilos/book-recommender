@@ -62,6 +62,21 @@ def relevant_items(test: pd.DataFrame, threshold: float) -> dict[int, set[int]]:
     return {int(u): set(map(int, items)) for u, items in liked.groupby("user_idx")["item_idx"]}
 
 
+def ranking_per_user(
+    scores: np.ndarray, train_items: list[np.ndarray], relevant: dict[int, set[int]], k: int = 10
+) -> dict[str, np.ndarray]:
+    """Per user in `relevant`, in its order: whether they had a hit, and their NDCG@k, as
+    ranking_metrics counts them; for paired comparisons of two models on the same users."""
+    discounts = 1.0 / np.log2(np.arange(2, k + 2))
+    hits, ndcg = [], []
+    for user, rel in relevant.items():
+        recs = top_k(scores[user], train_items[user], k)
+        gains = np.fromiter((i in rel for i in recs), dtype=float, count=len(recs))
+        hits.append(gains.sum() > 0)
+        ndcg.append((gains * discounts[: len(recs)]).sum() / discounts[: min(len(rel), k)].sum())
+    return {"hit": np.array(hits, dtype=float), "ndcg": np.array(ndcg)}
+
+
 def ranking_metrics(
     scores: np.ndarray,
     train_items: list[np.ndarray],
