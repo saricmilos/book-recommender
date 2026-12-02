@@ -4,7 +4,7 @@ One book recommender in two versions, on the Book-Crossing ratings in `datasets/
 
 | Folder | What it is | Rule |
 |---|---|---|
-| `v1/` | The version Miloš built by hand, November 2025 to early 2026: EDA, user- and item-based CF, content-based filtering, the FastAPI app, the report. | Frozen. Never edit, move, reformat or fix anything under `v1/`, not even a typo or a broken path. |
+| `v1/` | The first version, November 2025 to early 2026: EDA, user- and item-based CF, content-based filtering, the FastAPI app, the report. | Frozen. Never edit, move, reformat or fix anything under `v1/`, not even a typo or a broken path. |
 | `v2/` | The version built from October 2026. | All new work goes here. |
 | `datasets/` | `Books.csv`, `Ratings.csv`, `Users.csv`, shared by both versions. | Read-only. |
 
@@ -51,10 +51,23 @@ itself, into its `public/book-recommender/covers/` (`BOOKREC_SITE` names the sit
 commit the result in the site's repository; pushing the site's `main` deploys it (Vercel), so
 that waits for Miloš. Two display rules live there, not in the model: one edition per list,
 and Wild Animus never recommended; descriptions are shown in English only, as plain text, and
-`BAD_DESCRIPTIONS` lists the ones read and left out. The page opens on v1's and v2's lists for
-The Cat in the Hat, and its build fails if v1's no longer hold It and Misery (its headline);
-its preview picture and its Projects card picture show those lists and are made by hand, so a
-change to either list means remaking them.
+`BAD_DESCRIPTIONS` lists the ones read and left out. The page opens on the blend's ten for
+The Cat in the Hat (`similar.json`, the blend's lists only); its preview picture and its
+Projects card picture show that list (`npm run cover:book-recommender` in the site), so a
+change to it means remaking them.
+
+The export also writes, beside those: `shelf.json` (`bookrec/shelf.py`: each book's 50
+strongest links of the blend in one table, 8 bits each, which the page scores a shelf of
+several books from in the browser), the shelf's 36 parity cases into the site's
+`scripts/book-recommender/fixtures.json` (not shipped; the site's `npm run
+parity:book-recommender` must equal them to the bit), the five figures' files (`fig-readers`,
+`fig-pairs`, `fig-popular`, `fig-test`, `map.json`, by `bookrec/figures.py`), and in
+`results.json` the shelf table's row, its paired difference from the blend, `less_popular` and
+`settings` (the models' settings, read from the stage 3 run's choice through
+`blend_settings()`, never typed). The map is laid out once by `python -m bookrec.bookmap` into
+`v2/data/book_map.csv`, committed like `book_details.jsonl`; the export only reads it. The
+export takes 10 to 20 minutes (17 on 2 December 2026) and scores the shelf's table on the
+held-out ratings every run. pytest here needs `--basetemp` in a folder of its own.
 
 Book details come from Open Library once: `python -m bookrec.openlibrary` (about 45 minutes,
 1 request a second) writes `v2/data/isbn_works.csv` (each rated edition's work, which stage 2
