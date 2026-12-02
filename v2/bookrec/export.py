@@ -235,6 +235,19 @@ def blend_settings() -> dict:
     return {"ease": tuned["EASE"], "rp3beta": tuned["RP3beta"], "blend": tuned["Blend: EASE + RP3beta + text"]}
 
 
+def settings() -> dict:
+    """blend_settings() as the page names them: EASE's lambda, RP3beta's alpha, beta and links
+    kept a book, the text model's nearest kept a book, and the blend's three weights."""
+    s = blend_settings()
+    b = s["blend"]
+    return {
+        "ease": {"lam": s["ease"]["lam"]},
+        "rp3beta": {k: s["rp3beta"][k] for k in ("alpha", "beta", "k")},
+        "text": {"k": b["text_k"]},
+        "weights": {m: b[m] for m in ("ease", "rp3beta", "text")},
+    }
+
+
 def blend_tables(data) -> tuple[dict[str, np.ndarray], dict]:
     """The blend's three book-to-book tables at the report's settings, trained on all
     interactions (row: the book a reader has), and the blend's settings."""
@@ -526,6 +539,8 @@ def results() -> dict:
             **stage3["less_popular"],
             "recall": {"text": recall("Text (TF-IDF)"), "ease": recall("EASE"), "blend": recall("Blend: EASE + RP3beta + text")},
         },
+        # The settings the stage 3 run chose, which the page's equations name
+        "settings": settings(),
         "bug": {"as_shipped": user_cf("as shipped"), "corrected": user_cf("corrected")},
         "rows": [
             {"label": "Most popular books", **keep(pick(rows3, "Most popular"))},

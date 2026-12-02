@@ -84,6 +84,16 @@ def test_wilson_interval():
     assert lo == pytest.approx(0.4038, abs=1e-4) and hi == pytest.approx(0.5962, abs=1e-4)
 
 
+def test_settings_are_the_stage_3_runs_choice():
+    s = export.settings()
+    tuned = export.blend_settings()
+    assert s["ease"]["lam"] == tuned["ease"]["lam"]
+    assert s["rp3beta"] == {k: tuned["rp3beta"][k] for k in ("alpha", "beta", "k")}
+    assert s["text"]["k"] == tuned["blend"]["text_k"]
+    assert sum(s["weights"].values()) == pytest.approx(1.0)
+    assert "settings" in export.results()
+
+
 def test_list_stats():
     similar = {"v1": [[2, 1], [2, 0], [2, 1]], "v2": [[1, 2], [0, 2], [0, 1]]}
     stats = export.list_stats(similar, ["a", "b", "c"])
