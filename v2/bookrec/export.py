@@ -235,12 +235,22 @@ def blend_settings() -> dict:
     return {"ease": tuned["EASE"], "rp3beta": tuned["RP3beta"], "blend": tuned["Blend: EASE + RP3beta + text"]}
 
 
+def item_knn_settings() -> dict:
+    """The stage 3 report's chosen settings for item-to-item kNN (cosine): neighbours kept a
+    book, and the shrink added under the cosine."""
+    tuned = {x["model"]: x["params"] for x in json.loads((REPORTS / "phase3-models.json").read_text(encoding="utf-8"))["tuned"]}
+    return tuned["Item kNN (cosine)"]
+
+
 def settings() -> dict:
     """blend_settings() as the page names them: EASE's lambda, RP3beta's alpha, beta and links
-    kept a book, the text model's nearest kept a book, and the blend's three weights."""
+    kept a book, the text model's nearest kept a book, and the blend's three weights; and the
+    item-to-item baseline's neighbours and shrink."""
     s = blend_settings()
     b = s["blend"]
+    item = item_knn_settings()
     return {
+        "item_knn": {"k": item["k"], "shrink": item["shrink"]},
         "ease": {"lam": s["ease"]["lam"]},
         "rp3beta": {k: s["rp3beta"][k] for k in ("alpha", "beta", "k")},
         "text": {"k": b["text_k"]},
@@ -547,6 +557,9 @@ def results() -> dict:
             {"label": "v1 as shipped (user-based CF)", **keep(pick(rows2, "v1 user-based CF, as shipped"))},
             {"label": "v1's API table (dot product)", **keep(pick(rows2, "v1 API table: dot product, top 50"))},
             {"label": "Stage 2: cosine table, clean books", **keep(pick(rows2, "Cosine table, top 50 (what v1 measured)"))},
+            # item-to-item CF on the same data as EASE and the blend, tuned on the validation set:
+            # the page's item-to-item baseline
+            {"label": "Item kNN (cosine), all interactions", **keep(pick(rows3, "Item kNN (cosine)"))},
             {"label": "Stage 3: EASE, all interactions", **keep(pick(rows3, "EASE"))},
             {"label": "v2: blend of EASE, RP3beta and text", **keep(pick(rows3, "Blend: EASE + RP3beta + text"))},
         ],

@@ -62,9 +62,11 @@ several books from in the browser), the shelf's 36 parity cases into the site's
 `scripts/book-recommender/fixtures.json` (not shipped; the site's `npm run
 parity:book-recommender` must equal them to the bit), the five figures' files (`fig-readers`,
 `fig-pairs`, `fig-popular`, `fig-test`, `map.json`, by `bookrec/figures.py`), and in
-`results.json` the shelf table's row, its paired difference from the blend, `less_popular` and
-`settings` (the models' settings, read from the stage 3 run's choice through
-`blend_settings()`, never typed). The map is laid out once by `python -m bookrec.bookmap` into
+`results.json` the shelf table's row, its paired difference from the blend, `less_popular`,
+the row `Item kNN (cosine), all interactions` (the page's item-to-item baseline, on the same
+data as EASE and the blend; the shelf's test reads the blend as the last row, so new rows go
+before it) and `settings` (the models' settings, read from the stage 3 run's choice through
+`blend_settings()` and `item_knn_settings()`, never typed). The map is laid out once by `python -m bookrec.bookmap` into
 `v2/data/book_map.csv`, committed like `book_details.jsonl`; the export only reads it. The
 export takes 10 to 20 minutes (17 on 2 December 2026) and scores the shelf's table on the
 held-out ratings every run. pytest here needs `--basetemp` in a folder of its own.

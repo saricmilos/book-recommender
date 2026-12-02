@@ -91,7 +91,16 @@ def test_settings_are_the_stage_3_runs_choice():
     assert s["rp3beta"] == {k: tuned["rp3beta"][k] for k in ("alpha", "beta", "k")}
     assert s["text"]["k"] == tuned["blend"]["text_k"]
     assert sum(s["weights"].values()) == pytest.approx(1.0)
+    assert s["item_knn"] == export.item_knn_settings()
     assert "settings" in export.results()
+
+
+def test_the_item_to_item_baseline_learns_from_every_interaction():
+    rows = {r["label"]: r for r in export.results()["rows"]}
+    item = rows["Item kNN (cosine), all interactions"]
+    assert item["hit_rate"] == pytest.approx(0.4223, abs=1e-4)
+    assert item["hit_rate_ci"][1] < rows["v2: blend of EASE, RP3beta and text"]["hit_rate_ci"][0]
+    assert list(rows)[-1] == "v2: blend of EASE, RP3beta and text"  # the shelf's test reads the blend last
 
 
 def test_list_stats():

@@ -12,7 +12,7 @@ cd v2
 python -m venv .venv
 .venv/Scripts/activate          # Windows; on macOS or Linux: source .venv/bin/activate
 pip install -e ".[test]"
-pytest                          # 158 tests, under 10 minutes
+pytest                          # 159 tests, under 10 minutes
 python -m bookrec.evaluate      # about 25 minutes: writes the reports in reports/ and data/books.csv
 python -m bookrec.bookmap       # once: lays out the map of the books in data/book_map.csv
 python -m bookrec.export        # 10 to 20 minutes: writes the demo's data into the site
